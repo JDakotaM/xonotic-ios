@@ -18,17 +18,22 @@ jobs:
 
       - name: Cache C libraries
         id: deps
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: Vendor
           key: deps-${{ hashFiles('scripts/build-deps.sh') }}
       - name: Build C libraries
         if: steps.deps.outputs.cache-hit != 'true'
         run: scripts/build-deps.sh
+      - if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Vendor
+          key: ${{ steps.deps.outputs.cache-primary-key }}
 
       - name: Cache xclaude
         id: xclaude
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/xclaude-bin
           key: xclaude-${{ env.XCLAUDE_COMMIT }}-${{ hashFiles('patches/*') }}
@@ -41,12 +46,19 @@ jobs:
           swift build -c release --product swift-bundler
           swift build -c release --product xclaude
           mkdir -p ~/xclaude-bin && cp .build/release/{xclaude,swift-bundler} ~/xclaude-bin/
+      # saved right away, so that a failure further down does not cost the 15 minute build again
+      - if: steps.xclaude.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/xclaude-bin
+          key: ${{ steps.xclaude.outputs.cache-primary-key }}
 
       # Goes through xclaude itself, and generates .xclaude/derived/Bundler.toml for the next step
       - name: Build for the simulator with xclaude
         run: python3 scripts/xclaude-build.py ~/xclaude-bin/xclaude iOSSimulator debug
 
       - name: Keep the simulator app
+        id: simulator
         run: ditto .build/bundler/Xonotic.app "$RUNNER_TEMP/sim/Xonotic.app"
 
       # xclaude's own device builds need your signing certificate, so its bundler is called directly
@@ -65,6 +77,7 @@ jobs:
           path: Xonotic-unsigned.ipa
 
       - name: Play in the simulator
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
         run: |
           scripts/fetch-data.sh
           device=$(xcrun simctl list devices available -j | python3 -c "

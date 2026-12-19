@@ -1,3 +1,17 @@
+diff --git a/Sources/SwiftBundler/Bundler/CodeSigner/CodeSigner.swift b/Sources/SwiftBundler/Bundler/CodeSigner/CodeSigner.swift
+index b6623eb..21c3340 100644
+--- a/Sources/SwiftBundler/Bundler/CodeSigner/CodeSigner.swift
++++ b/Sources/SwiftBundler/Bundler/CodeSigner/CodeSigner.swift
+@@ -104,7 +104,8 @@ enum CodeSigner {
+     let entitlementsFile: URL?
+     if let entitlements = entitlements {
+       entitlementsFile = entitlements
+-    } else if platform.requiresProvisioningProfiles {
++    } else if platform.requiresProvisioningProfiles && identityId != "-" {
++      // An ad-hoc signed bundle has no provisioning profile to read a team from
+       let file =
+         FileManager.default.temporaryDirectory
+         / "\(UUID().uuidString).xcent"
 diff --git a/Sources/SwiftBundler/Commands/BundleCommand.swift b/Sources/SwiftBundler/Commands/BundleCommand.swift
 index c6c4460..6bf4fa3 100644
 --- a/Sources/SwiftBundler/Commands/BundleCommand.swift
