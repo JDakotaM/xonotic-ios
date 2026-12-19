@@ -1,0 +1,20 @@
+diff --git a/Sources/SwiftBundler/Commands/BundleCommand.swift b/Sources/SwiftBundler/Commands/BundleCommand.swift
+index c6c4460..6bf4fa3 100644
+--- a/Sources/SwiftBundler/Commands/BundleCommand.swift
++++ b/Sources/SwiftBundler/Commands/BundleCommand.swift
+@@ -216,11 +216,10 @@ struct BundleCommand: ErrorHandledCommand {
+       if codesignArgument == nil || codesignArgument == true {
+         codesign = true
+       } else {
+-        let reason = """
+-          \(platform.platform.name) is incompatible with '--no-codesign' \
+-          because it requires provisioning profiles
+-          """
+-        throw RichError(SwiftBundlerError.failedToResolveCodesigningConfiguration(reason: reason))
++        // The bundle gets an ad-hoc signature. It must be re-signed (e.g. by a
++        // sideloading tool) before it can be installed on a device.
++        log.warning("Building for \(platform.platform.name) without a signing identity")
++        codesign = false
+       }
+     } else {
+       codesign = codesignArgument ?? false

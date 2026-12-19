@@ -1,0 +1,18 @@
+[app]
+name = "Xonotic"
+bundle_id = "com.jdakotam.xonotic"
+version = "0.8.6"
+icon = "icon.png"
+devices = ["iphone", "ipad"]
+orientations = ["landscape-left", "landscape-right"]
+orientations_ipad = ["landscape-left", "landscape-right"]
+requires_full_screen = true
+status_bar_hidden = true
+file_sharing_enabled = true          # game data and settings show up in Finder and the Files app
+required_capabilities = ["arm64"]
+
+[info_plist]
+LSSupportsOpeningDocumentsInPlace = true
+CADisableMinimumFrameDurationOnPhone = true
+ITSAppUsesNonExemptEncryption = false
+NSLocalNetworkUsageDescription = "Xonotic looks for games on your local network."

@@ -1,0 +1,907 @@
+--- a/cl_screen.c
++++ b/cl_screen.c
+@@ -91,8 +91,8 @@
+ cvar_t net_graph = {CF_CLIENT | CF_ARCHIVE, "net_graph", "0", "shows a graph of packet sizes and other information, 0 = off, 1 = show client netgraph, 2 = show client and server netgraphs (when hosting a server)"};
+ cvar_t cl_demo_mousegrab = {CF_CLIENT, "cl_demo_mousegrab", "0", "Allows reading the mouse input while playing demos. Useful for camera mods developed in csqc. (0: never, 1: always)"};
+ cvar_t timedemo_screenshotframelist = {CF_CLIENT, "timedemo_screenshotframelist", "", "when performing a timedemo, take screenshots of each frame in this space-separated list - example: 1 201 401"};
+-cvar_t vid_touchscreen_outlinealpha = {CF_CLIENT, "vid_touchscreen_outlinealpha", "0", "opacity of touchscreen area outlines"};
+-cvar_t vid_touchscreen_overlayalpha = {CF_CLIENT, "vid_touchscreen_overlayalpha", "0.25", "opacity of touchscreen area icons"};
++cvar_t vid_touchscreen_outlinealpha = {CF_CLIENT, "vid_touchscreen_outlinealpha", "0.35", "opacity of touchscreen area outlines"};
++cvar_t vid_touchscreen_overlayalpha = {CF_CLIENT, "vid_touchscreen_overlayalpha", "0.5", "opacity of touchscreen area icons"};
+ 
+ extern cvar_t sbar_info_pos;
+ extern cvar_t r_fog_clear;
+--- a/gl_backend.c
++++ b/gl_backend.c
+@@ -77,6 +77,7 @@
+ }
+ #endif // DEBUGGL
+ 
++#ifndef USE_GLES2
+ static void GLAPIENTRY GL_DebugOutputCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* message, const GLvoid* userParam)
+ {
+ 	const char *sev = "ENUM?", *typ = "ENUM?", *src = "ENUM?", *col = "";
+@@ -106,6 +107,7 @@
+ 	}
+ 	Con_Printf("gl_debug: %s%s %s %s: %u: %s\n", col, sev, typ, src, (unsigned int)id, message);
+ }
++#endif
+ 
+ #define BACKENDACTIVECHECK if (!gl_state.active) Sys_Error("GL backend function called when backend is not active");
+ 
+@@ -1096,6 +1098,7 @@
+ 	{
+ 	case RENDERPATH_GL32:
+ 	case RENDERPATH_GLES2:
++#ifndef USE_GLES2
+ 		// set up debug output early
+ 		if (gl_debug.integer > 0 && vid.support.arb_debug_output)
+ 		{
+@@ -1116,6 +1119,7 @@
+ 				qglDebugMessageControlARB(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, &unused, GL_FALSE);
+ 			qglDebugMessageCallbackARB(GL_DebugOutputCallback, NULL);
+ 		}
++#endif
+ 		CHECKGLERROR
+ 		qglColorMask(1, 1, 1, 1);CHECKGLERROR
+ 		qglBlendFunc(gl_state.blendfunc1, gl_state.blendfunc2);CHECKGLERROR
+@@ -1511,8 +1515,10 @@
+ 	switch(vid.renderpath)
+ 	{
+ 	case RENDERPATH_GL32:
++#ifndef USE_GLES2
+ 		CHECKGLERROR
+ 		qglReadPixels(x, y, width, height, GL_BGRA, GL_UNSIGNED_BYTE, outpixels);CHECKGLERROR
++#endif
+ 		break;
+ 	case RENDERPATH_GLES2: // glReadPixels() lacks GL_BGRA support (even in ES 3.2)
+ 		CHECKGLERROR
+--- a/gl_rmain.c
++++ b/gl_rmain.c
+@@ -3407,7 +3407,7 @@
+ 	Cvar_RegisterVariable(&r_q1bsp_lightmap_updates_hidden_surfaces);
+ 	if (gamemode == GAME_NEHAHRA || gamemode == GAME_TENEBRAE)
+ 		Cvar_SetQuick(&r_fullbrights, "0");
+-#ifdef DP_MOBILETOUCH
++#if defined(DP_MOBILETOUCH) && defined(__ANDROID__)
+ 	// GLES devices have terrible depth precision in general, so...
+ 	Cvar_SetValueQuick(&r_nearclip, 4);
+ 	Cvar_SetValueQuick(&r_farclip_base, 4096);
+--- a/gl_textures.c
++++ b/gl_textures.c
+@@ -1566,6 +1566,96 @@
+ #include "ktx10/include/ktx.h"
+ #endif
+ 
++/// Decodes one miplevel of DXT1/DXT3/DXT5 to RGBA8, for GPUs without S3TC support (all iPhones)
++static void R_DecodeS3TC(const unsigned char *in, unsigned char *out, int width, int height, textype_t textype)
++{
++	int bx, by, x, y, i;
++	for (by = 0;by < height;by += 4)
++	{
++		for (bx = 0;bx < width;bx += 4)
++		{
++			unsigned char color[4][4], alpha[16];
++			const unsigned char *c = in;
++			unsigned int c0, c1, bits;
++
++			memset(alpha, 255, sizeof(alpha));
++			if (textype == TEXTYPE_DXT3)
++			{
++				for (i = 0;i < 16;i++)
++					alpha[i] = ((in[i >> 1] >> ((i & 1) * 4)) & 15) * 17;
++				c += 8;
++			}
++			else if (textype == TEXTYPE_DXT5)
++			{
++				unsigned char a[8];
++				uint64_t abits = 0;
++				a[0] = in[0];
++				a[1] = in[1];
++				if (a[0] > a[1])
++				{
++					for (i = 1;i < 7;i++)
++						a[i+1] = ((7 - i) * a[0] + i * a[1]) / 7;
++				}
++				else
++				{
++					for (i = 1;i < 5;i++)
++						a[i+1] = ((5 - i) * a[0] + i * a[1]) / 5;
++					a[6] = 0;
++					a[7] = 255;
++				}
++				for (i = 0;i < 6;i++)
++					abits |= (uint64_t)in[2+i] << (8 * i);
++				for (i = 0;i < 16;i++)
++					alpha[i] = a[(abits >> (3 * i)) & 7];
++				c += 8;
++			}
++
++			c0 = c[0] | (c[1] << 8);
++			c1 = c[2] | (c[3] << 8);
++			bits = c[4] | (c[5] << 8) | (c[6] << 16) | ((unsigned int)c[7] << 24);
++			color[0][0] = ((c0 >> 11) & 31) * 255 / 31;
++			color[0][1] = ((c0 >>  5) & 63) * 255 / 63;
++			color[0][2] = ((c0      ) & 31) * 255 / 31;
++			color[1][0] = ((c1 >> 11) & 31) * 255 / 31;
++			color[1][1] = ((c1 >>  5) & 63) * 255 / 63;
++			color[1][2] = ((c1      ) & 31) * 255 / 31;
++			color[0][3] = color[1][3] = color[2][3] = color[3][3] = 255;
++			if (c0 > c1 || textype == TEXTYPE_DXT3 || textype == TEXTYPE_DXT5)
++			{
++				for (i = 0;i < 3;i++)
++				{
++					color[2][i] = (2 * color[0][i] + color[1][i]) / 3;
++					color[3][i] = (color[0][i] + 2 * color[1][i]) / 3;
++				}
++			}
++			else
++			{
++				for (i = 0;i < 3;i++)
++				{
++					color[2][i] = (color[0][i] + color[1][i]) / 2;
++					color[3][i] = 0;
++				}
++				if (textype == TEXTYPE_DXT1A)
++					color[3][3] = 0;
++			}
++
++			for (y = 0;y < 4 && by + y < height;y++)
++			{
++				for (x = 0;x < 4 && bx + x < width;x++)
++				{
++					unsigned char *p = out + ((by + y) * width + bx + x) * 4;
++					const unsigned char *q = color[(bits >> (2 * (y * 4 + x))) & 3];
++					p[0] = q[0];
++					p[1] = q[1];
++					p[2] = q[2];
++					p[3] = min(q[3], alpha[y * 4 + x]);
++				}
++			}
++			in += c - in + 8;
++		}
++	}
++}
++
+ rtexture_t *R_LoadTextureDDSFile(rtexturepool_t *rtexturepool, const char *filename, qbool srgb, int flags, qbool *hasalphaflag, float *avgcolor, int miplevel, qbool optionaltexture) // DDS textures are opaque, so miplevel isn't a pointer but just seen as a hint
+ {
+ 	int i, size, dds_format_flags, dds_miplevels, dds_width, dds_height;
+@@ -1929,16 +2019,6 @@
+ 	if (hasalphaflag)
+ 		*hasalphaflag = (flags & TEXF_ALPHA) != 0;
+ 
+-	// if we SW decode, choose 2 sizes bigger
+-	if(force_swdecode)
+-	{
+-		// this is quarter res, so do not scale down more than we have to
+-		miplevel -= 2;
+-
+-		if(miplevel < 0)
+-			Con_DPrintf("WARNING: fake software decoding of compressed texture %s degraded quality\n", filename);
+-	}
+-
+ 	// this is where we apply gl_picmip
+ 	mippixels_start = ddspixels;
+ 	mipwidth = dds_width;
+@@ -1961,46 +2041,46 @@
+ 
+ 	// from here on, we do not need the ddspixels and ddssize any more (apart from the statistics entry in glt)
+ 
+-	// fake decode S3TC if needed
++	// decode S3TC to RGBA if needed
+ 	if(force_swdecode)
+ 	{
+-		int mipsize_new = mipsize_total / bytesperblock * 4;
+-		unsigned char *mipnewpixels = (unsigned char *) Mem_Alloc(tempmempool, mipsize_new);
+-		unsigned char *p = mipnewpixels;
+-		for (i = bytesperblock == 16 ? 8 : 0;i < (int)mipsize_total;i += bytesperblock, p += 4)
+-		{
+-			// UBSan: unsigned literals because promotion to int causes signed overflow when mippixels_start >= 128
+-			c = mippixels_start[i] + 256u*mippixels_start[i+1] + 65536u*mippixels_start[i+2] + 16777216u*mippixels_start[i+3];
+-			p[2] = (((c >> 11) & 0x1F) + ((c >> 27) & 0x1F)) * (0.5f / 31.0f * 255.0f);
+-			p[1] = (((c >>  5) & 0x3F) + ((c >> 21) & 0x3F)) * (0.5f / 63.0f * 255.0f);
+-			p[0] = (((c      ) & 0x1F) + ((c >> 16) & 0x1F)) * (0.5f / 31.0f * 255.0f);
+-			if(textype == TEXTYPE_DXT5)
+-				p[3] = (0.5 * mippixels_start[i-8] + 0.5 * mippixels_start[i-7]);
+-			else if(textype == TEXTYPE_DXT3)
+-				p[3] = (
+-					  (mippixels_start[i-8] & 0x0F)
+-					+ (mippixels_start[i-8] >> 4)
+-					+ (mippixels_start[i-7] & 0x0F)
+-					+ (mippixels_start[i-7] >> 4)
+-					+ (mippixels_start[i-6] & 0x0F)
+-					+ (mippixels_start[i-6] >> 4)
+-					+ (mippixels_start[i-5] & 0x0F)
+-					+ (mippixels_start[i-5] >> 4)
+-				       ) * (0.125f / 15.0f * 255.0f);
+-			else
+-				p[3] = 255;
++		int w = mipwidth, h = mipheight, level, outsize = 0;
++		const unsigned char *in = mippixels_start;
++		const unsigned char *inend = mippixels_start + mipsize_total;
++		unsigned char *out, *swdecoded;
++
++		for (level = 0;level <= dds_miplevels;level++)
++		{
++			outsize += w * h * 4;
++			if (w <= 1 && h <= 1)
++				break;
++			w = max(1, w >> 1);
++			h = max(1, h >> 1);
++		}
++		swdecoded = out = (unsigned char *) Mem_Alloc(tempmempool, outsize);
++		w = mipwidth;
++		h = mipheight;
++		mipsize_total = 0;
++		for (level = 0;level <= dds_miplevels;level++)
++		{
++			int insize = ((w+3)/4)*((h+3)/4)*bytesperblock;
++			if (in + insize > inend)
++				break;
++			R_DecodeS3TC(in, out, w, h, textype);
++			in += insize;
++			out += w * h * 4;
++			mipsize_total += w * h * 4;
++			if (w <= 1 && h <= 1)
++				break;
++			w = max(1, w >> 1);
++			h = max(1, h >> 1);
+ 		}
+ 
+-		textype = TEXTYPE_BGRA;
++		textype = TEXTYPE_RGBA;
+ 		bytesperblock = 0;
+ 		bytesperpixel = 4;
+-
+-		// as each block becomes a pixel, we must use pixel count for this
+-		mipwidth = (mipwidth + 3) / 4;
+-		mipheight = (mipheight + 3) / 4;
+-		mipsize = bytesperpixel * mipwidth * mipheight;
+-		mippixels_start = mipnewpixels;
+-		mipsize_total = mipsize_new;
++		mipsize = mipwidth * mipheight * bytesperpixel;
++		mippixels_start = swdecoded;
+ 	}
+ 
+ 	// start mip counting
+@@ -2046,9 +2126,9 @@
+ 		{
+ 			for (i = 0;i < mipsize;i += 4)
+ 			{
+-				avgcolor[0] += mippixels[i+2];
++				avgcolor[0] += mippixels[textype == TEXTYPE_RGBA ? i : i+2];
+ 				avgcolor[1] += mippixels[i+1];
+-				avgcolor[2] += mippixels[i];
++				avgcolor[2] += mippixels[textype == TEXTYPE_RGBA ? i+2 : i];
+ 				avgcolor[3] += mippixels[i+3];
+ 			}
+ 			f = (1.0f / 255.0f) * bytesperpixel / mipsize;
+--- a/image_png.c
++++ b/image_png.c
+@@ -121,6 +121,20 @@
+ };
+ 
+ // Handle for PNG DLL
++#ifdef LINK_TO_LIBPNG
++// statically linked: png.h isn't included because the engine declares its own simplified prototypes
++#define PNG_STATIC_FUNCS(X) \
++	X(set_sig_bytes) X(sig_cmp) X(create_read_struct) X(create_write_struct) X(create_info_struct) \
++	X(read_info) X(set_compression_level) X(set_filter) X(set_expand) X(set_palette_to_rgb) \
++	X(set_tRNS_to_alpha) X(set_gray_to_rgb) X(set_filler) X(set_IHDR) X(set_packing) X(set_bgr) \
++	X(set_interlace_handling) X(read_update_info) X(read_image) X(read_end) X(destroy_read_struct) \
++	X(destroy_write_struct) X(set_read_fn) X(set_write_fn) X(get_valid) X(get_rowbytes) X(get_channels) \
++	X(get_bit_depth) X(get_IHDR) X(access_version_number) X(write_info) X(write_row) X(write_end) X(set_longjmp_fn)
++#define X(n) extern void png_##n(void);
++PNG_STATIC_FUNCS(X)
++#undef X
++#endif
++
+ dllhandle_t png_dll = NULL;
+ dllhandle_t png14_dll = NULL;
+ 
+@@ -142,6 +156,12 @@
+ */
+ qbool PNG_OpenLibrary (void)
+ {
++#ifdef LINK_TO_LIBPNG
++#define X(n) *(void **)&qpng_##n = (void *)png_##n;
++	PNG_STATIC_FUNCS(X)
++#undef X
++	return true;
++#else
+ 	const char* dllnames [] =
+ 	{
+ #if WIN32
+@@ -181,6 +201,7 @@
+ 			return false;
+ 		}
+ 	return true;
++#endif
+ }
+ 
+ 
+--- a/model_brush.c
++++ b/model_brush.c
+@@ -6524,7 +6524,7 @@
+ 			}
+ 		}
+ 
+-		if (mod_q3bsp_lightgrid_texture.integer)
++		if (mod_q3bsp_lightgrid_texture.integer && vid.maxtexturesize_3d) // GLES2 has no 3D textures
+ 		{
+ 			// build a texture to hold the data for per-pixel sampling
+ 			// this has 3 different kinds of data stacked in it:
+--- a/shader_glsl.h
++++ b/shader_glsl.h
+@@ -21,7 +21,7 @@
+ "# endif\n",
+ "#endif\n",
+ "\n",
+-"#define sat(x) clamp(x, 0, 1)\n",
++"#define sat(x) clamp(x, 0.0, 1.0)\n",
+ "#define possat(x) sat(x)\n",//As replacement of max(x, 0) when x<=1, better for gpus that can't do 0-cycle max(x, 0)
+ "#define minonesat(x) sat(x)\n",//As replacement of min(x, 1) when x>=0, better for gpus that can't do 0-cycle min(x, 1)
+ "#define possatdot(x, y) possat(dot(x, y))\n",
+@@ -1597,7 +1597,7 @@
+ "	#ifdef USEDIFFUSE\n",
+ "		myhalf3 lightnormal = cast_myhalf3(normalize(LightVector));\n",
+ "	#endif\n",
+-"	#define lightcolor 1\n",
++"	#define lightcolor 1.0\n",
+ "#endif // MODE_LIGHTDIRECTION\n",
+ "#ifdef MODE_LIGHTDIRECTIONMAP_MODELSPACE\n",
+ "   #define SHADING\n",
+--- a/snd_main.c
++++ b/snd_main.c
+@@ -1955,7 +1955,11 @@
+ 
+ 	// mixing is always required here when capturing, even if output is muted
+ 	// (capture doesn't use threaded/callback mode)
+-	if (!soundtimehack && snd_blocked && !cls.capturevideo.active)
++	if (!soundtimehack && snd_blocked
++#ifdef CONFIG_VIDEO_CAPTURE
++	&& !cls.capturevideo.active
++#endif
++	)
+ 		return;
+ 
+ 	if (snd_usethreadedmixing)
+--- a/sys.h
++++ b/sys.h
+@@ -25,6 +25,13 @@
+ #include "qtypes.h"
+ #include "qdefs.h"
+ 
++#ifdef __APPLE__
++# include <TargetConditionals.h>
++# if TARGET_OS_IPHONE
++#  define DP_IOS 1
++# endif
++#endif
++
+ /* Preprocessor macros to identify platform
+     DP_OS_NAME 	- "friendly" name of the OS, for humans to read
+     DP_OS_STR	- "identifier" of the OS, more suited for code to use
+@@ -74,6 +81,8 @@
+ #  define USE_GLES2              1
+ #  define LINK_TO_ZLIB   1
+ #  define LINK_TO_LIBVORBIS 1
++#  define LINK_TO_LIBJPEG 1
++#  define LINK_TO_LIBPNG 1
+ #  define DP_MOBILETOUCH 1
+ #  define DP_FREETYPE_STATIC 1
+ # elif TARGET_OS_MAC
+@@ -110,6 +119,8 @@
+ #  define DP_ARCH_STR		"x86_64"
+ #  define SSE_PRESENT
+ #  define SSE2_PRESENT
++# elif defined(__aarch64__)
++#  define DP_ARCH_STR		"arm64"
+ # elif defined(__powerpc__)
+ #  define DP_ARCH_STR		"ppc"
+ # endif
+--- a/sys_sdl.c
++++ b/sys_sdl.c
+@@ -70,7 +70,9 @@
+ 	SDL_Delay(milliseconds);
+ }
+ 
++#ifndef DP_IOS
+ int main(int argc, char *argv[])
+ {
+ 	return Sys_Main(argc, argv);
+ }
++#endif
+--- a/vid_sdl.c
++++ b/vid_sdl.c
+@@ -444,6 +444,7 @@
+ // X and Y coordinates are 0-1.
+ #define MAXFINGERS 11
+ float multitouch[MAXFINGERS][3];
++static SDL_FingerID multitouchid[MAXFINGERS];
+ 
+ // this one stores how many areas this finger has touched
+ int multitouchs[MAXFINGERS];
+@@ -933,6 +934,329 @@
+ 	cl.viewangles[1] -= aim[0] * cl_yawspeed.value * cl.realframetime;
+ }
+ 
++// Xonotic touch controls
++//
++// Every finger gets a role when it lands and keeps it until it is lifted:
++// - on a button: holds that button's key. Fire buttons also aim when dragged.
++// - elsewhere on the left: movement stick, centered where the finger landed.
++// - elsewhere on the right: drag to look.
++// In menus (and CSQC screens that want a cursor, such as map voting) a finger is the mouse.
++
++static cvar_t vid_touchscreen_looksensitivity = {CF_CLIENT | CF_ARCHIVE, "vid_touchscreen_looksensitivity", "3", "how far dragging a finger turns the view"};
++static cvar_t vid_touchscreen_inset = {CF_CLIENT | CF_ARCHIVE, "vid_touchscreen_inset", "0.065", "fraction of the screen width kept free of touch buttons on both sides (notch and rounded corners)"};
++
++typedef enum touchrole_e
++{
++	TOUCHROLE_NONE, ///< ignored until lifted
++	TOUCHROLE_STICK,
++	TOUCHROLE_LOOK,
++	TOUCHROLE_BUTTON,
++	TOUCHROLE_POINTER
++}
++touchrole_t;
++
++typedef struct touchfinger_s
++{
++	qbool active;
++	qbool fresh; ///< landed since the last IN_Move, has no role yet
++	qbool lifted; ///< release is delayed until IN_Move has seen the finger, so quick taps aren't lost
++	SDL_FingerID id;
++	float x, y; ///< 0-1
++	float startx, starty;
++	float lastx, lasty;
++	touchrole_t role;
++	int button;
++	int frames; ///< IN_Move calls since it landed
++}
++touchfinger_t;
++
++typedef struct touchbutton_s
++{
++	const char *label;
++	keynum_t key;
++	int corner; ///< 1 = x is relative to the right edge, 2 = y is relative to the bottom edge
++	float x, y, size_x, size_y; ///< for a 600 units high screen
++	qbool aim; ///< dragging the finger looks around
++}
++touchbutton_t;
++
++static const touchbutton_t touch_gamebuttons[] =
++{
++	{"FIRE",  K_MOUSE1,      3, -265, -250, 140, 140, true},
++	{"ALT",   K_MOUSE2,      3, -115, -290, 110, 110, true},
++	{"JUMP",  K_SPACE,       3, -115, -165, 110, 110, true},
++	{"DUCK",  K_SHIFT,       3, -240, -100, 110,  80, true},
++	{"NEXT",  K_MWHEELUP,    3,  -90, -380,  85,  70, false},
++	{"PREV",  K_MWHEELDOWN,  3, -185, -380,  85,  70, false},
++	{"USE",   (keynum_t)'f', 3, -280, -380,  85,  70, false},
++	{"MENU",  K_ESCAPE,      0,    0,    8,  80,  46, false},
++	{"SCORE", K_TAB,         0,   90,    8,  80,  46, false},
++	{"CHAT",  (keynum_t)'t', 0,  180,    8,  80,  46, false},
++};
++#define TOUCH_NUMGAMEBUTTONS ((int)(sizeof(touch_gamebuttons) / sizeof(touch_gamebuttons[0])))
++#define TOUCH_STICKRADIUS 90.0f
++
++static touchfinger_t touchfingers[MAXFINGERS - 1];
++static qbool touch_keydown[TOUCH_NUMGAMEBUTTONS];
++static qbool touch_mousedown;
++
++static void VID_Touch_FingerDown(SDL_FingerID id, float x, float y)
++{
++	int i;
++	for (i = 0;i < MAXFINGERS - 1;i++)
++	{
++		touchfinger_t *f = &touchfingers[i];
++		if (f->active)
++			continue;
++		memset(f, 0, sizeof(*f));
++		f->active = f->fresh = true;
++		f->id = id;
++		f->x = f->startx = f->lastx = x;
++		f->y = f->starty = f->lasty = y;
++		return;
++	}
++}
++
++static void VID_Touch_FingerUp(SDL_FingerID id)
++{
++	int i;
++	for (i = 0;i < MAXFINGERS - 1;i++)
++		if (touchfingers[i].active && !touchfingers[i].lifted && touchfingers[i].id == id)
++			touchfingers[i].lifted = true;
++}
++
++static void VID_Touch_FingerMotion(SDL_FingerID id, float x, float y)
++{
++	int i;
++	for (i = 0;i < MAXFINGERS - 1;i++)
++	{
++		if (touchfingers[i].active && !touchfingers[i].lifted && touchfingers[i].id == id)
++		{
++			touchfingers[i].x = x;
++			touchfingers[i].y = y;
++		}
++	}
++}
++
++static void VID_Touch_ReleaseKeys(void)
++{
++	int i;
++	for (i = 0;i < TOUCH_NUMGAMEBUTTONS;i++)
++	{
++		if (touch_keydown[i])
++			Key_Event(touch_gamebuttons[i].key, 0, false);
++		touch_keydown[i] = false;
++	}
++	if (touch_mousedown)
++		Key_Event(K_MOUSE1, 0, false);
++	touch_mousedown = false;
++}
++
++static void VID_Touch_DrawArea(const char *label, float x, float y, float w, float h, qbool active)
++{
++	scr_touchscreenarea_t *a;
++	if (scr_numtouchscreenareas >= 128)
++		return;
++	a = &scr_touchscreenareas[scr_numtouchscreenareas++];
++	memset(a, 0, sizeof(*a));
++	a->text = label;
++	a->textheight = min(h * 0.4f, 20);
++	a->rect[0] = x;
++	a->rect[1] = y;
++	a->rect[2] = w;
++	a->rect[3] = h;
++	a->active = active;
++	a->activealpha = a->inactivealpha = 1;
++}
++
++static void VID_Touch_ButtonRect(const touchbutton_t *b, float *rect)
++{
++	float scale = vid_conheight.value / 600.0f * vid_touchscreen_density.value * 0.5f;
++	float inset = vid_touchscreen_inset.value * vid_conwidth.value;
++	rect[0] = (b->corner & 1) ? vid_conwidth.value - inset + b->x * scale : inset + b->x * scale;
++	rect[1] = (b->corner & 2) ? vid_conheight.value + b->y * scale : b->y * scale;
++	rect[2] = b->size_x * scale;
++	rect[3] = b->size_y * scale;
++}
++
++static qbool VID_Touch_InRect(const touchfinger_t *f, const float *rect)
++{
++	float x = f->startx * vid_conwidth.value, y = f->starty * vid_conheight.value;
++	return x >= rect[0] && y >= rect[1] && x < rect[0] + rect[2] && y < rect[1] + rect[3];
++}
++
++static void IN_Move_TouchScreen_Xonotic(void)
++{
++	static const touchbutton_t menubuttons[2] =
++	{
++		{"KEYS", (keynum_t)0, 0,  0, 4, 70, 36, false},
++		{"BACK", K_ESCAPE,    1, -70, 4, 70, 36, false},
++	};
++	static qbool waspointer;
++	keydest_t keydest = (key_consoleactive & KEY_CONSOLEACTIVE_USER) ? key_console : key_dest;
++	qbool pointer = keydest != key_game || cl.csqc_wantsmousemove;
++	qbool held[TOUCH_NUMGAMEBUTTONS];
++	qbool stickdrawn = false;
++	float rect[4], stickradius;
++	int i, j;
++
++	if (pointer != waspointer)
++	{
++		// keys held in one mode must not stay stuck in the other
++		VID_Touch_ReleaseKeys();
++		for (i = 0;i < MAXFINGERS - 1;i++)
++			if (!touchfingers[i].fresh)
++				touchfingers[i].role = TOUCHROLE_NONE;
++		waspointer = pointer;
++	}
++
++	memset(held, 0, sizeof(held));
++	stickradius = TOUCH_STICKRADIUS * vid_conheight.value / 600.0f * vid_touchscreen_density.value * 0.5f;
++
++	for (i = 0;i < MAXFINGERS - 1;i++)
++	{
++		touchfinger_t *f = &touchfingers[i];
++		if (!f->active)
++			continue;
++
++		if (f->fresh)
++		{
++			f->fresh = false;
++			f->role = TOUCHROLE_NONE;
++			if (pointer)
++			{
++				for (j = 0;j < 2;j++)
++				{
++					VID_Touch_ButtonRect(&menubuttons[j], rect);
++					if (VID_Touch_InRect(f, rect))
++						break;
++				}
++				if (j == 0)
++					Cvar_SetValueQuick(&vid_touchscreen_showkeyboard, !vid_touchscreen_showkeyboard.integer);
++				else if (j == 1)
++				{
++					Key_Event(K_ESCAPE, 0, true);
++					Key_Event(K_ESCAPE, 0, false);
++				}
++				else
++				{
++					f->role = TOUCHROLE_POINTER;
++					for (j = 0;j < MAXFINGERS - 1;j++)
++						if (j != i && touchfingers[j].active && touchfingers[j].role == TOUCHROLE_POINTER)
++							f->role = TOUCHROLE_NONE; // only one cursor
++				}
++			}
++			else
++			{
++				for (j = 0;j < TOUCH_NUMGAMEBUTTONS;j++)
++				{
++					VID_Touch_ButtonRect(&touch_gamebuttons[j], rect);
++					if (VID_Touch_InRect(f, rect))
++						break;
++				}
++				if (j < TOUCH_NUMGAMEBUTTONS)
++				{
++					f->role = TOUCHROLE_BUTTON;
++					f->button = j;
++				}
++				else if (f->startx < 0.4f)
++				{
++					f->role = TOUCHROLE_STICK;
++					for (j = 0;j < MAXFINGERS - 1;j++)
++						if (j != i && touchfingers[j].active && touchfingers[j].role == TOUCHROLE_STICK)
++							f->role = TOUCHROLE_NONE; // only one stick
++				}
++				else
++					f->role = TOUCHROLE_LOOK;
++			}
++		}
++
++		switch (f->role)
++		{
++		case TOUCHROLE_POINTER:
++			in_windowmouse_x = bound(0, f->x, 1) * vid.mode.width;
++			in_windowmouse_y = bound(0, f->y, 1) * vid.mode.height;
++			// the QC needs a frame to notice what is under the cursor before it gets the click
++			if (f->frames == 2 && !touch_mousedown)
++			{
++				touch_mousedown = true;
++				Key_Event(K_MOUSE1, 0, true);
++			}
++			if (f->lifted && f->frames >= 4 && touch_mousedown)
++			{
++				touch_mousedown = false;
++				Key_Event(K_MOUSE1, 0, false);
++			}
++			break;
++		case TOUCHROLE_STICK:
++			{
++				float dx = (f->x - f->startx) * vid_conwidth.value / stickradius;
++				float dy = (f->y - f->starty) * vid_conheight.value / stickradius;
++				float length = sqrtf(dx * dx + dy * dy);
++				float cx = f->startx * vid_conwidth.value, cy = f->starty * vid_conheight.value;
++				if (length > 1)
++				{
++					dx /= length;
++					dy /= length;
++				}
++				if (length > 0.15f)
++				{
++					cl.cmd.forwardmove -= dy * cl_forwardspeed.value;
++					cl.cmd.sidemove += dx * cl_sidespeed.value;
++				}
++				VID_Touch_DrawArea(NULL, cx - stickradius, cy - stickradius, stickradius * 2, stickradius * 2, false);
++				VID_Touch_DrawArea(NULL, cx + (dx - 0.35f) * stickradius, cy + (dy - 0.35f) * stickradius, stickradius * 0.7f, stickradius * 0.7f, true);
++				stickdrawn = true;
++			}
++			break;
++		case TOUCHROLE_BUTTON:
++			held[f->button] = true;
++			if (!touch_gamebuttons[f->button].aim)
++				break;
++			// fall through
++		case TOUCHROLE_LOOK:
++			in_mouse_x += (f->x - f->lastx) * 1000.0f * vid_touchscreen_looksensitivity.value;
++			in_mouse_y += (f->y - f->lasty) * 1000.0f * vid_touchscreen_looksensitivity.value * vid.mode.height / max(1, vid.mode.width);
++			break;
++		default:
++			break;
++		}
++		f->lastx = f->x;
++		f->lasty = f->y;
++		f->frames++;
++
++		// keep tapped buttons down for 2 frames, and tapped menu items until they were clicked
++		if (f->lifted && f->frames >= (f->role == TOUCHROLE_POINTER ? 5 : 2))
++			f->active = false;
++	}
++
++	if (pointer)
++	{
++		for (i = 0;i < 2;i++)
++		{
++			VID_Touch_ButtonRect(&menubuttons[i], rect);
++			VID_Touch_DrawArea(menubuttons[i].label, rect[0], rect[1], rect[2], rect[3], false);
++		}
++		return;
++	}
++
++	for (i = 0;i < TOUCH_NUMGAMEBUTTONS;i++)
++	{
++		if (held[i] != touch_keydown[i])
++		{
++			touch_keydown[i] = held[i];
++			Key_Event(touch_gamebuttons[i].key, 0, held[i]);
++		}
++		if (!joy_active.integer) // playing with a controller
++		{
++			VID_Touch_ButtonRect(&touch_gamebuttons[i], rect);
++			VID_Touch_DrawArea(touch_gamebuttons[i].label, rect[0], rect[1], rect[2], rect[3], held[i]);
++		}
++	}
++	if (!stickdrawn && !joy_active.integer)
++		VID_Touch_DrawArea("MOVE", vid_touchscreen_inset.value * vid_conwidth.value + 10, vid_conheight.value - stickradius * 2.3f, stickradius * 2, stickradius * 2, false);
++}
++
+ void IN_Move( void )
+ {
+ 	static int old_x = 0, old_y = 0;
+@@ -965,6 +1289,9 @@
+ 		case GAME_STEELSTORM:
+ 			IN_Move_TouchScreen_SteelStorm();
+ 			break;
++		case GAME_XONOTIC:
++			IN_Move_TouchScreen_Xonotic();
++			break;
+ 		default:
+ 			IN_Move_TouchScreen_Quake();
+ 			break;
+@@ -1272,6 +1599,7 @@
+ 			case SDL_MOUSEMOTION:
+ 				break;
+ 			case SDL_FINGERDOWN:
++				VID_Touch_FingerDown(event.tfinger.fingerId, event.tfinger.x, event.tfinger.y);
+ #ifdef DEBUGSDLEVENTS
+ 				Con_DPrintf("SDL_FINGERDOWN for finger %i\n", (int)event.tfinger.fingerId);
+ #endif
+@@ -1279,7 +1607,8 @@
+ 				{
+ 					if (!multitouch[i][0])
+ 					{
+-						multitouch[i][0] = event.tfinger.fingerId + 1;
++						multitouch[i][0] = 1;
++						multitouchid[i] = event.tfinger.fingerId;
+ 						multitouch[i][1] = event.tfinger.x;
+ 						multitouch[i][2] = event.tfinger.y;
+ 						// TODO: use event.tfinger.pressure?
+@@ -1290,12 +1619,13 @@
+ 					Con_DPrintf("Too many fingers at once!\n");
+ 				break;
+ 			case SDL_FINGERUP:
++				VID_Touch_FingerUp(event.tfinger.fingerId);
+ #ifdef DEBUGSDLEVENTS
+ 				Con_DPrintf("SDL_FINGERUP for finger %i\n", (int)event.tfinger.fingerId);
+ #endif
+ 				for (i = 0;i < MAXFINGERS-1;i++)
+ 				{
+-					if (multitouch[i][0] == event.tfinger.fingerId + 1)
++					if (multitouch[i][0] && multitouchid[i] == event.tfinger.fingerId)
+ 					{
+ 						multitouch[i][0] = 0;
+ 						break;
+@@ -1305,12 +1635,13 @@
+ 					Con_DPrintf("No SDL_FINGERDOWN event matches this SDL_FINGERMOTION event\n");
+ 				break;
+ 			case SDL_FINGERMOTION:
++				VID_Touch_FingerMotion(event.tfinger.fingerId, event.tfinger.x, event.tfinger.y);
+ #ifdef DEBUGSDLEVENTS
+ 				Con_DPrintf("SDL_FINGERMOTION for finger %i\n", (int)event.tfinger.fingerId);
+ #endif
+ 				for (i = 0;i < MAXFINGERS-1;i++)
+ 				{
+-					if (multitouch[i][0] == event.tfinger.fingerId + 1)
++					if (multitouch[i][0] && multitouchid[i] == event.tfinger.fingerId)
+ 					{
+ 						multitouch[i][1] = event.tfinger.x;
+ 						multitouch[i][2] = event.tfinger.y;
+@@ -1487,6 +1818,10 @@
+ 	if (!window)
+ 		return;
+ 
++#ifdef DP_MOBILETOUCH
++	return; // always native fullscreen
++#endif
++
+ 	// Menu designs aren't suitable for instant hardware modesetting
+ 	// they make players scroll through a list, setting the cvars at each step.
+ 	if (key_dest == key_menu && !key_consoleactive // in menu, console closed
+@@ -1531,6 +1866,26 @@
+ 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, vid_minimize_on_focus_loss.integer ? "1" : "0");
+ }
+ 
++#ifdef DP_MOBILETOUCH
++/// iOS kills apps that use OpenGL in the background, and may kill suspended apps without notice.
++/// These events must be handled immediately, not when the queue is polled.
++static int VID_AppEventWatch(void *userdata, SDL_Event *event)
++{
++	switch (event->type)
++	{
++	case SDL_APP_WILLENTERBACKGROUND:
++		vid_hidden = true;
++		if (host.state == host_active)
++			Host_SaveConfig(CONFIGFILENAME);
++		break;
++	case SDL_APP_DIDENTERFOREGROUND:
++		vid_hidden = false;
++		break;
++	}
++	return 1;
++}
++#endif
++
+ void VID_Init (void)
+ {
+ 	SDL_version version;
+@@ -1540,8 +1895,14 @@
+ 	Cvar_RegisterVariable(&apple_mouse_noaccel);
+ #endif
+ #endif
++	Cvar_RegisterVariable(&vid_touchscreen_looksensitivity);
++	Cvar_RegisterVariable(&vid_touchscreen_inset);
+ #ifdef DP_MOBILETOUCH
+ 	Cvar_SetValueQuick(&vid_touchscreen, 1);
++	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
++	SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2"); // needs 2 swipes, so playing doesn't trigger it
++	SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
++	SDL_AddEventWatch(VID_AppEventWatch, NULL);
+ #endif
+ 	Cvar_RegisterVariable(&joy_sdl2_trigger_deadzone);
+ 
+@@ -1720,9 +2081,11 @@
+ 
+ #ifdef DP_MOBILETOUCH
+ 	// mobile platforms are always fullscreen, we'll get the resolution after opening the window
+-	mode->fullscreen = true;
++	viddef_mode_t mobilemode = *mode;
++	mobilemode.fullscreen = mobilemode.desktopfullscreen = true;
++	mode = &mobilemode;
+ 	// hide the menu with SDL_WINDOW_BORDERLESS
+-	windowflags |= SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS;
++	windowflags |= SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI;
+ #endif
+ 
+ 	// SDL_CreateWindow() supports only width and height modesetting,
+--- a/vid_shared.c
++++ b/vid_shared.c
+@@ -765,7 +765,12 @@
+ 
+ 	vid.support.amd_texture_texture4 = GL_CheckExtension("GL_AMD_texture_texture4", "-notexture4", false);
+ 	vid.support.arb_texture_gather = GL_CheckExtension("GL_ARB_texture_gather", "-notexturegather", false);
++#ifndef USE_GLES2 // the GLES2 path has no compressed formats, R_LoadTextureDDSFile decodes them instead
+ 	vid.support.ext_texture_compression_s3tc = GL_CheckExtension("GL_EXT_texture_compression_s3tc", "-nos3tc", false);
++#else
++	// the menu disables DDS textures if this isn't listed
++	Cvar_SetQuick(&gl_info_extensions, " GL_EXT_texture_compression_s3tc ");
++#endif
+ 	vid.support.ext_texture_filter_anisotropic = GL_CheckExtension("GL_EXT_texture_filter_anisotropic", "-noanisotropy", false);
+ #ifndef USE_GLES2
+ 	vid.support.ext_texture_srgb = true; // GL3 core, but not GLES2
+@@ -797,10 +802,8 @@
+ 	qglGetIntegerv(GL_MAX_TEXTURE_SIZE, (GLint*)&vid.maxtexturesize_2d);
+ 	CHECKGLERROR
+ #ifdef GL_MAX_CUBE_MAP_TEXTURE_SIZE
+-#ifdef USE_GLES2
+-	if (GL_CheckExtension("GL_ARB_texture_cube_map", "-nocubemap", false))
+-#endif
+-	{
++	{ // core in GLES2
++
+ 		qglGetIntegerv(GL_MAX_CUBE_MAP_TEXTURE_SIZE, (GLint*)&vid.maxtexturesize_cubemap);
+ 		Con_DPrintf("GL_MAX_CUBE_MAP_TEXTURE_SIZE = %i\n", vid.maxtexturesize_cubemap);
+ 	}

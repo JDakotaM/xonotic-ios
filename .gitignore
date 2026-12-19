@@ -1,0 +1,8 @@
+.build/
+.deps/
+.xclaude/
+.swiftpm/
+Vendor/
+*.ipa
+Sources/Xonotic/GameData/data/
+Sources/Xonotic/GameData/key_0.d0pk
