@@ -5,7 +5,7 @@
 touch controls added. The game data is the official release, unchanged.
 
 **Status:** the engine's iPhone code paths were tested on Linux (OpenGL ES 2, touch input, a match
-with bots). The iOS build itself has not been run yet. The first GitHub or Mac build will be the first.
+with bots), and the GitHub build plays a match in the iPhone simulator. Not yet confirmed on a real iPhone.
 
 ## Get an .ipa without a Mac (GitHub)
 

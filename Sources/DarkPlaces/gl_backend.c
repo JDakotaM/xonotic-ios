@@ -971,8 +971,12 @@ int R_Mesh_CreateFramebufferObject(rtexture_t *depthtexture, rtexture_t *colorte
 		qglGenFramebuffers(1, (GLuint*)&temp);CHECKGLERROR
 
 #ifndef USE_GLES2
-		R_Mesh_SetRenderTargets(temp);  // This breaks GLES2.
+		R_Mesh_SetRenderTargets(temp);
 		// GL_ARB_framebuffer_object (GL3-class hardware) - depth stencil attachment
+#else
+		// must be bound, otherwise everything below gets attached to the current framebuffer,
+		// which is the screen itself on iOS (the default framebuffer is a regular object there)
+		qglBindFramebuffer(GL_FRAMEBUFFER, temp);CHECKGLERROR
 #endif
 
 #ifdef USE_GLES2
@@ -1035,7 +1039,15 @@ int R_Mesh_CreateFramebufferObject(rtexture_t *depthtexture, rtexture_t *colorte
 			gl_state.framebufferobject = 0; // GL unbinds it for us
 			qglDeleteFramebuffers(1, (GLuint*)&temp);CHECKGLERROR
 			temp = 0;
+#ifdef USE_GLES2
+			// GL falls back to framebuffer 0, which is not the screen on iOS
+			qglBindFramebuffer(GL_FRAMEBUFFER, gl_state.defaultframebufferobject);CHECKGLERROR
+#endif
 		}
+#ifdef USE_GLES2
+		else
+			gl_state.framebufferobject = temp;
+#endif
 		return temp;
 	}
 	return 0;
@@ -1050,8 +1062,9 @@ void R_Mesh_DestroyFramebufferObject(int fbo)
 		if (fbo)
 		{
 			// GL clears the binding if we delete something bound
+			// (and binds 0, so select the default framebuffer explicitly: it is not 0 on iOS)
 			if (gl_state.framebufferobject == fbo)
-				gl_state.framebufferobject = 0;
+				R_Mesh_SetRenderTargets(0);
 			qglDeleteFramebuffers(1, (GLuint*)&fbo);CHECKGLERROR
 		}
 		break;
