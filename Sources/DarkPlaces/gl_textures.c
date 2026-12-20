@@ -1374,6 +1374,7 @@ rtexture_t *R_LoadTextureRenderBuffer(rtexturepool_t *rtexturepool, const char *
 	gltexture_t *glt;
 	gltexturepool_t *pool = (gltexturepool_t *)rtexturepool;
 	textypeinfo_t *texinfo;
+	int oldrenderbuffer = 0;
 
 	if (cls.state == ca_dedicated)
 		return NULL;
@@ -1417,11 +1418,13 @@ rtexture_t *R_LoadTextureRenderBuffer(rtexturepool_t *rtexturepool, const char *
 	case RENDERPATH_GL32:
 	case RENDERPATH_GLES2:
 		CHECKGLERROR
+		// SDL on iOS presents the currently bound renderbuffer, so the previous one has to be bound again afterwards
+		qglGetIntegerv(GL_RENDERBUFFER_BINDING, &oldrenderbuffer);CHECKGLERROR
 		qglGenRenderbuffers(1, (GLuint *)&glt->renderbuffernum);CHECKGLERROR
 		qglBindRenderbuffer(GL_RENDERBUFFER, glt->renderbuffernum);CHECKGLERROR
 		qglRenderbufferStorage(GL_RENDERBUFFER, glt->glinternalformat, glt->tilewidth, glt->tileheight);CHECKGLERROR
 		// note we can query the renderbuffer for info with glGetRenderbufferParameteriv for GL_WIDTH, GL_HEIGHt, GL_RED_SIZE, GL_GREEN_SIZE, GL_BLUE_SIZE, GL_GL_ALPHA_SIZE, GL_DEPTH_SIZE, GL_STENCIL_SIZE, GL_INTERNAL_FORMAT
-		qglBindRenderbuffer(GL_RENDERBUFFER, 0);CHECKGLERROR
+		qglBindRenderbuffer(GL_RENDERBUFFER, oldrenderbuffer);CHECKGLERROR
 		break;
 	}
 

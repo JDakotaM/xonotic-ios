@@ -119,7 +119,30 @@
  static textypeinfo_t textype_colorbuffer16f              = {"colorbuffer16f",           TEXTYPE_COLORBUFFER16F       ,  2,  2,  2.0f, GL_RGBA16F                        , GL_RGBA           , GL_HALF_FLOAT};
  static textypeinfo_t textype_colorbuffer32f              = {"colorbuffer32f",           TEXTYPE_COLORBUFFER32F       ,  2,  2,  2.0f, GL_RGBA32F                        , GL_RGBA           , GL_FLOAT};
  
-@@ -1566,6 +1566,96 @@
+@@ -1374,6 +1374,7 @@
+ 	gltexture_t *glt;
+ 	gltexturepool_t *pool = (gltexturepool_t *)rtexturepool;
+ 	textypeinfo_t *texinfo;
++	int oldrenderbuffer = 0;
+ 
+ 	if (cls.state == ca_dedicated)
+ 		return NULL;
+@@ -1417,11 +1418,13 @@
+ 	case RENDERPATH_GL32:
+ 	case RENDERPATH_GLES2:
+ 		CHECKGLERROR
++		// SDL on iOS presents the currently bound renderbuffer, so the previous one has to be bound again afterwards
++		qglGetIntegerv(GL_RENDERBUFFER_BINDING, &oldrenderbuffer);CHECKGLERROR
+ 		qglGenRenderbuffers(1, (GLuint *)&glt->renderbuffernum);CHECKGLERROR
+ 		qglBindRenderbuffer(GL_RENDERBUFFER, glt->renderbuffernum);CHECKGLERROR
+ 		qglRenderbufferStorage(GL_RENDERBUFFER, glt->glinternalformat, glt->tilewidth, glt->tileheight);CHECKGLERROR
+ 		// note we can query the renderbuffer for info with glGetRenderbufferParameteriv for GL_WIDTH, GL_HEIGHt, GL_RED_SIZE, GL_GREEN_SIZE, GL_BLUE_SIZE, GL_GL_ALPHA_SIZE, GL_DEPTH_SIZE, GL_STENCIL_SIZE, GL_INTERNAL_FORMAT
+-		qglBindRenderbuffer(GL_RENDERBUFFER, 0);CHECKGLERROR
++		qglBindRenderbuffer(GL_RENDERBUFFER, oldrenderbuffer);CHECKGLERROR
+ 		break;
+ 	}
+ 
+@@ -1566,6 +1569,96 @@
  #include "ktx10/include/ktx.h"
  #endif
  
@@ -216,7 +239,7 @@
  rtexture_t *R_LoadTextureDDSFile(rtexturepool_t *rtexturepool, const char *filename, qbool srgb, int flags, qbool *hasalphaflag, float *avgcolor, int miplevel, qbool optionaltexture) // DDS textures are opaque, so miplevel isn't a pointer but just seen as a hint
  {
  	int i, size, dds_format_flags, dds_miplevels, dds_width, dds_height;
-@@ -1929,16 +2019,6 @@
+@@ -1929,16 +2022,6 @@
  	if (hasalphaflag)
  		*hasalphaflag = (flags & TEXF_ALPHA) != 0;
  
@@ -233,7 +256,7 @@
  	// this is where we apply gl_picmip
  	mippixels_start = ddspixels;
  	mipwidth = dds_width;
-@@ -1961,46 +2041,46 @@
+@@ -1961,46 +2044,46 @@
  
  	// from here on, we do not need the ddspixels and ddssize any more (apart from the statistics entry in glt)
  
@@ -314,7 +337,7 @@
  	}
  
  	// start mip counting
-@@ -2046,9 +2126,9 @@
+@@ -2046,9 +2129,9 @@
  		{
  			for (i = 0;i < mipsize;i += 4)
  			{
